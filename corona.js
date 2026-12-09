@@ -271,12 +271,12 @@ function steamSprite(seed,warm){
   for(let y=0;y<64;y++)for(let x=0;x<64;x++){
     const r=Math.hypot((x-31.5)/31.5,(y-31.5)/31.5);
     const n=.52*noise(x/17,y/17)+.31*noise(x/8,y/8)+.17*noise(x/3,y/3);
-    const alpha=Math.max(0,Math.min(1,(1-r+(n-.51)*.7)*2))*Math.max(0,n-.18);
+    const alpha=clamp((1-r+(n-.51)*.7)*2)*Math.max(0,n-.18)*(1-smooth((r-.75)/.25));
     const j=4*(y*64+x);
     rgba.data[j]=warm?197+n*54:153+n*75;
     rgba.data[j+1]=warm?141+n*68:172+n*71;
     rgba.data[j+2]=warm?107+n*71:184+n*66;
-    rgba.data[j+3]=r<.99?alpha*220:0;
+    rgba.data[j+3]=alpha*220;
   }
   c.putImageData(rgba,0,0);return tile;
 }
@@ -291,7 +291,7 @@ function drawSteam(g,t,emitters,hot,flow,age,project){
     const u=frac(t/life+randomAt(i+75));
     const swirl=a+.16*u+.055*Math.sin(t*.9+i*.8+u*4);
     const [x,y]=project(swirl,-9+9*Math.sin(i+u*4));
-    const rise=u*(38+48*flow+26*randomAt(i+4));
+    const rise=u*(42+54*flow+26*randomAt(i+4));
     const radius=11+u*(17+22*flow);
     const intensity=.045+.31*flow+.10*hot;
     g.globalAlpha=spread*intensity*Math.sin(Math.PI*u);
@@ -307,7 +307,7 @@ function drawSteam(g,t,emitters,hot,flow,age,project){
       const u=frac(t/life+j*.618+i*.181);
       if(impactAge<u*life)continue;
       const drift=(x-250)*.14*u+Math.sin(t*.8+u*5+j*.4+i)*u*13;
-      const rise=u*(55+55*flow+25*randomAt(j));
+      const rise=u*(66+68*flow+25*randomAt(j));
       const radius=6+u*(24+flow*22);
       const warm=impactAge<.65 && u<hot*.38;
       g.globalAlpha=(.045+.43*flow+.09*hot)*Math.sin(Math.PI*u)**.7;
@@ -457,22 +457,28 @@ function createCoronaRenderer(unit,image,index){
   const emitters=coolantEmitters(index,cropX,cropWidth,project);
   const coolingTints=new Float32Array(256);
   const coolingAt=angle=>coolingTints[Math.round(angle*256/TAU)&255];
-  // Matte in source-photo coordinates. The broad upper region admits loops
-  // against the back wall; the lower curve follows the near lip exactly.
-  const chamber=new Path2D();
-  if(index===0){
-    chamber.moveTo(37,381);
-    chamber.bezierCurveTo(33,240,132,132,343,123);
-    chamber.bezierCurveTo(517,114,677,222,685,376);
-    chamber.bezierCurveTo(683,508,561,626,369,628);
-    chamber.bezierCurveTo(201,632,58,534,37,381);
-  }else{
-    chamber.moveTo(974,384);
-    chamber.bezierCurveTo(967,232,1110,126,1296,122);
-    chamber.bezierCurveTo(1470,116,1623,224,1630,380);
-    chamber.bezierCurveTo(1622,508,1492,630,1305,629);
-    chamber.bezierCurveTo(1127,628,994,531,974,384);
+  const left=index===0?37:974,right=index===0?685:1630;
+  const leftY=index===0?381:384,rightY=index===0?376:380;
+  function traceNearLip(path){
+    if(index===0){
+      path.bezierCurveTo(683,508,561,626,369,628);
+      path.bezierCurveTo(201,632,58,534,left,leftY);
+    }else{
+      path.bezierCurveTo(1622,508,1492,630,1305,629);
+      path.bezierCurveTo(1127,628,994,531,left,leftY);
+    }
   }
+  // The liquid and light stencils follow the solid wall in photo coordinates.
+  const chamber=new Path2D();
+  chamber.moveTo(left,leftY);
+  if(index===0){
+    chamber.bezierCurveTo(33,240,132,132,343,123);
+    chamber.bezierCurveTo(517,114,677,222,right,rightY);
+  }else{
+    chamber.bezierCurveTo(967,232,1110,126,1296,122);
+    chamber.bezierCurveTo(1470,116,1623,224,right,rightY);
+  }
+  traceNearLip(chamber);
   chamber.closePath();
   const matte=document.createElement('canvas');matte.width=matte.height=800;
   const mask=matte.getContext('2d');
@@ -484,13 +490,36 @@ function createCoronaRenderer(unit,image,index){
   openMask.setTransform(800/cropWidth,0,0,800/941,-cropX*800/cropWidth,0);
   // Above the side ports the plasma is in front of the far wall and handrail.
   // Continue the near lip toward the edges instead of clipping to the far ellipse.
-  const left=index===0?37:974,right=index===0?685:1630;
   openMask.beginPath();openMask.moveTo(left+96,0);
   openMask.lineTo(right-96,0);
   openMask.bezierCurveTo(right-70,109,right-10,238,right-4,374);
   openMask.lineTo(left+4,374);
   openMask.bezierCurveTo(left+10,238,left+70,109,left+96,0);
   openMask.closePath();openMask.fill();
+
+  // Steam may rise over the back rim and pass in front of the nozzle flanges.
+  // Keep the near lip in front of the fog and feather at the canvas edges.
+  const steamMatte=matte.cloneNode();
+  const steamMask=steamMatte.getContext('2d');
+  steamMask.setTransform(800/cropWidth,0,0,800/941,-cropX*800/cropWidth,0);
+  steamMask.beginPath();
+  steamMask.moveTo(cropX,0);steamMask.lineTo(cropX+cropWidth,0);
+  steamMask.lineTo(cropX+cropWidth,rightY);steamMask.lineTo(right,rightY);
+  traceNearLip(steamMask);
+  steamMask.lineTo(cropX,leftY);
+  steamMask.closePath();steamMask.fill();
+  steamMask.resetTransform();
+  steamMask.globalCompositeOperation='destination-in';
+  const upperFade=steamMask.createLinearGradient(0,0,0,180);
+  upperFade.addColorStop(0,'transparent');
+  upperFade.addColorStop(.36,'rgba(0,0,0,.36)');
+  upperFade.addColorStop(1,'black');
+  steamMask.fillStyle=upperFade;steamMask.fillRect(0,0,800,800);
+  const sideFade=steamMask.createLinearGradient(0,0,800,0);
+  sideFade.addColorStop(0,'transparent');sideFade.addColorStop(.115,'black');
+  sideFade.addColorStop(.885,'black');sideFade.addColorStop(1,'transparent');
+  steamMask.fillStyle=sideFade;steamMask.fillRect(0,0,800,800);
+
   // Traced side outlet, including its collar, wall flange and mounting bolts.
   // The two photographs have slightly different pipe angles and silhouettes.
   const sidePipe=new Path2D(index===0
@@ -509,6 +538,7 @@ function createCoronaRenderer(unit,image,index){
   }
   }
   const liquid=document.createElement('canvas'),water=liquid.getContext('2d');
+  const vapour=document.createElement('canvas'),steam=vapour.getContext('2d');
 
   let quenchAge=0;
   return (time,dt,still)=>{
@@ -578,17 +608,27 @@ function createCoronaRenderer(unit,image,index){
     g.globalCompositeOperation='lighter';g.globalAlpha=1;
     g.drawImage(light,0,0);
     if(cool>.001){
-      if(liquid.width!==width || liquid.height!==height){liquid.width=width;liquid.height=height;}
+      if(liquid.width!==width || liquid.height!==height){
+        liquid.width=vapour.width=width;liquid.height=vapour.height=height;
+      }
       water.setTransform(width/500,0,0,height/500,0,0);
       water.globalCompositeOperation='source-over';
       water.clearRect(0,0,500,500);
       drawCoolant(water,t,emitters,coolantFlow,quenchAge,coolingAt);
-      drawSteam(water,t,emitters,residual,coolantFlow,quenchAge,project);
       // Preserve foreground steel and the nozzle mouths over the spray.
       water.globalCompositeOperation='destination-in';
       water.drawImage(matte,0,0,500,500);
       g.globalCompositeOperation='source-over';g.globalAlpha=cool;
-      g.drawImage(liquid,0,0);g.globalAlpha=1;
+      g.drawImage(liquid,0,0);
+
+      steam.setTransform(width/500,0,0,height/500,0,0);
+      steam.globalCompositeOperation='source-over';
+      steam.clearRect(0,0,500,500);
+      drawSteam(steam,t,emitters,residual,coolantFlow,quenchAge,project);
+      steam.globalCompositeOperation='destination-in';
+      steam.drawImage(steamMatte,0,0,500,500);
+      g.globalAlpha=.92*cool;
+      g.drawImage(vapour,0,0);g.globalAlpha=1;
     }
     canvas.style.opacity='1';
   };

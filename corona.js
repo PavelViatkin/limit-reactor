@@ -1,15 +1,28 @@
 const TAU = Math.PI * 2;
 const frac = x => x - Math.floor(x);
 const randomAt = n => frac(Math.sin(n * 78.233 + .14) * 43758.5453);
-function emissionSprite(cold){
+const clamp = x => Math.max(0,Math.min(1,x));
+function smooth(x){
+  const t=clamp(x);
+  return t*t*(3-2*t);
+}
+function emissionSprite(core,mid,edge){
   const c=document.createElement('canvas');c.width=c.height=48;
   const g=c.getContext('2d'), fade=g.createRadialGradient(24,24,0,24,24,24);
-  fade.addColorStop(0,cold?'rgba(147,231,255,.55)':'rgba(255,137,32,.64)');
-  fade.addColorStop(.32,cold?'rgba(52,167,232,.31)':'rgba(248,68,6,.36)');
-  fade.addColorStop(1,cold?'rgba(18,112,212,0)':'rgba(152,19,0,0)');
+  fade.addColorStop(0,core);
+  fade.addColorStop(.32,mid);
+  fade.addColorStop(1,edge);
   g.fillStyle=fade;g.fillRect(0,0,48,48);return c;
 }
-const hotGas=emissionSprite(false), coldGas=emissionSprite(true);
+const hotGas=emissionSprite('rgba(255,137,32,.64)','rgba(248,68,6,.36)','rgba(152,19,0,0)');
+const tealGas=emissionSprite('rgba(155,255,234,.68)','rgba(16,216,182,.39)','rgba(0,97,102,0)');
+const coldGas=emissionSprite('rgba(147,231,255,.65)','rgba(52,167,232,.39)','rgba(18,112,212,0)');
+const gasFor = tint => tint<.5?hotGas:tint<1.5?tealGas:coldGas;
+function tintColor(warm,teal,blue,tint,alpha){
+  const from=tint<1?warm:teal, to=tint<1?teal:blue, mix=tint<1?tint:tint-1;
+  const rgb=from.map((component,i)=>Math.round(component+(to[i]-component)*mix));
+  return 'rgba('+rgb.join(',')+','+alpha+')';
+}
 // Surveyed in the source photo. At the sides the orbit sits below the side
 // nozzles, and at the front its lowest strands disappear behind the near lip.
 const plasmaOrbits = [
@@ -38,7 +51,7 @@ function stroke(g, points, color, width) {
 
 // Field-line bundles have fixed endpoints for their lifetime. The middle lifts,
 // shears and contracts while packets travel independently along the strands.
-function drawLoop(g, index, time, heat, seed, visibility, project) {
+function drawLoop(g, index, time, heat, seed, visibility, project, coolingAt) {
   const period=8+randomAt(index+seed)*10;
   const age=time/period + randomAt(index+4);
   const phase=frac(age), id=seed+index*43+Math.floor(age)*123;
@@ -54,6 +67,19 @@ function drawLoop(g, index, time, heat, seed, visibility, project) {
   const lean=lift*(Math.cos(angle)*.79+.19*Math.sin(time*.6+index));
   const room=lean<0?Math.min(left[0],right[0])-48:452-Math.max(left[0],right[0]);
   const shear=room*Math.tanh(lean/room);
+  const leftTint=coolingAt(angle-span), middleTint=coolingAt(angle), rightTint=coolingAt(angle+span);
+  function lineTint(warm,teal,blue,alpha){
+    if(!leftTint && !middleTint && !rightTint)return tintColor(warm,teal,blue,0,alpha);
+    const gradient=g.createLinearGradient(...left,...right);
+    gradient.addColorStop(0,tintColor(warm,teal,blue,leftTint,alpha));
+    gradient.addColorStop(.5,tintColor(warm,teal,blue,middleTint,alpha));
+    gradient.addColorStop(1,tintColor(warm,teal,blue,rightTint,alpha));
+    return gradient;
+  }
+  const outer=lineTint([255,45,0],[0,167,139],[12,100,242],.12);
+  const glow=lineTint([255,92,8],[0,225,186],[33,154,255],.23);
+  const strandTint=lineTint([255,114,15],[22,247,213],[37,164,255],.61);
+  const core=lineTint([255,219,131],[172,255,238],[157,220,255],.88);
   function point(u, strand) {
     const arch=Math.sin(Math.PI*u);
     const twist=arch*(strand-5)*(2.25+1.15*Math.sin(time*.7+index));
@@ -62,30 +88,32 @@ function drawLoop(g, index, time, heat, seed, visibility, project) {
       + twist*Math.cos(5*u-phase*4) + arch*2.8*Math.sin(u*8-time*1.2+index)];
   }
   g.globalAlpha=(index===0?.75+.25*envelope:envelope)*visibility;
-  for(const [x,y] of [left,right]){
-    g.drawImage(hotGas,x-23,y-17,46,34);
-    g.drawImage(hotGas,x-10,y-8,20,16);
+  for(const [[x,y],tint] of [[left,leftTint],[right,rightTint]]){
+    const gas=gasFor(tint);
+    g.drawImage(gas,x-23,y-17,46,34);
+    g.drawImage(gas,x-10,y-8,20,16);
   }
   for(let strand=0;strand<11;strand++){
     const path=[];
     for(let i=0;i<=28;i++)path.push(point(i/28,strand));
     if(strand%3===1){
-      stroke(g,path,'rgba(255,45,0,.12)',10+heat*5);
-      stroke(g,path,'rgba(255,92,8,.23)',3+heat*2);
+      stroke(g,path,outer,10+heat*5);
+      stroke(g,path,glow,3+heat*2);
     }
-    stroke(g,path,strand%3?'rgba(255,114,15,.61)':'rgba(255,219,131,.88)',.67+heat*.76);
+    stroke(g,path,strand%3?strandTint:core,.67+heat*.76);
     if(strand===5){
       const burst=Math.max(0,Math.sin(time*.94+index*2.4))**5;
-      stroke(g,path,'rgba(255,249,222,'+(.84*heat*burst)+')',2.8);
+      stroke(g,path,lineTint([255,249,222],[223,255,245],[221,243,255],.84*heat*burst),2.8);
     }
     // In a decaying loop, cool condensations fall down either leg, accelerating.
     for(let packet=0;packet<2;packet++){
       const progress=frac(time*(.18+randomAt(id+strand)*.17)+packet*.5+randomAt(id+strand+21));
       const pos=phase<.62 ? progress : .5+(strand%2?.49:-.49)*progress*progress;
       const [x,y]=point(pos,strand);
-      g.drawImage(hotGas,x-5,y-5,10,10);
+      const tint=coolingAt(angle+span*(pos*2-1));
+      g.drawImage(gasFor(tint),x-5,y-5,10,10);
       stroke(g,[point(Math.max(0,pos-.024),strand),point(pos,strand)],
-        phase<.62?'#ffda7d':'#ff773d',1.55);
+        tintColor(phase<.62?[255,218,125]:[255,119,61],[125,255,230],[136,212,255],tint,1),1.55);
     }
   }
   g.globalAlpha=1;
@@ -120,6 +148,12 @@ const plasmaPalette=Array.from({length:256},(_,i)=>{
   const energy=i/255;
   return [Math.min(255,525*energy),238*energy**2.1,235*energy**4.4];
 });
+const tealPalette=plasmaPalette.map(([,green,white],i)=>[
+  white*.84,Math.min(255,i*1.68),Math.min(255,green*.45+i*1.2)
+]);
+const bluePalette=plasmaPalette.map(([,green,white],i)=>[
+  white*.78,Math.min(255,green*.45+i*1.17),Math.min(255,i*1.85)
+]);
 
 function makePlasmaSkin(project){
   const [right,centerY]=project(0);
@@ -142,15 +176,21 @@ function makePlasmaSkin(project){
     latitudes.push(Math.asin(cross)*35);
     shade.push((1-cross*cross)**.52);
   }
-  return (g,t,heat)=>{
+  return (g,t,heat,tints)=>{
     for(let i=0;i<offsets.length;i++){
       const a=angles[i],v=latitudes[i],s=shade[i];
       const swirl=readEmission(2*a-t*8,v+t*4);
       const fine=readEmission(3*a-t*(12-v*.045)+swirl*11,v*.93+t*3);
       const broad=readEmission(a-t*3,v*.52-t*2);
       const energy=Math.min(1,(.10+.92*fine+.23*broad)*(.42+.63*heat)*(.38+.73*s));
-      const [r,green,b]=plasmaPalette[Math.round(energy*255)],j=offsets[i];
-      pixels.data[j]=r;pixels.data[j+1]=green;pixels.data[j+2]=b;
+      const level=Math.round(energy*255),j=offsets[i];
+      const tint=tints[Math.round(a)&255];
+      const from=tint<1?plasmaPalette[level]:tealPalette[level];
+      const to=tint<1?tealPalette[level]:bluePalette[level];
+      const mix=tint<1?tint:tint-1;
+      pixels.data[j]=from[0]+(to[0]-from[0])*mix;
+      pixels.data[j+1]=from[1]+(to[1]-from[1])*mix;
+      pixels.data[j+2]=from[2]+(to[2]-from[2])*mix;
       pixels.data[j+3]=Math.min(255,s*550);
     }
     ctx.putImageData(pixels,0,0);
@@ -158,15 +198,15 @@ function makePlasmaSkin(project){
   };
 }
 
-function spillLight(g,project,orbit,power){
+function spillLight(g,project,orbit,power,coolingAt){
   g.save();g.globalCompositeOperation='screen';
   for(let i=0;i<9;i++){
     const a=TAU*i/9, [x,y]=project(a,48,7);
     const pulse=(.76+.24*Math.cos(a-orbit))*power;
     const radius=74+32*power;
     const halo=g.createRadialGradient(x,y,0,x,y,radius);
-    halo.addColorStop(0,'rgba(255,89,10,'+(.56*pulse)+')');
-    halo.addColorStop(1,'rgba(135,37,0,0)');
+    halo.addColorStop(0,tintColor([255,89,10],[26,226,193],[60,169,255],coolingAt(a),.56*pulse));
+    halo.addColorStop(1,'transparent');
     g.fillStyle=halo;g.fillRect(x-radius,y-radius,radius*2,radius*2);
   }
   g.restore();
@@ -177,13 +217,34 @@ const pipeMouths=[
   [[178,244],[561,242],[88,390],[642,389],[155,536],[579,536]],
   [[1317,188],[1116,240],[1494,243],[1029,390],[1588,389],[1104,536],[1526,536]]
 ];
-function coolantEmitters(index,cropX,cropWidth){
-  // Surveyed points of impact on the cooling plates, in photo coordinates.
-  const hits=index===0
-    ? [[294,418],[445,421],[193,484],[537,484],[231,610],[526,610]]
-    : [[1310,423],[1222,418],[1381,421],[1134,484],[1468,484],[1179,610],[1457,610]];
-  const project=([x,y])=>[500*(x-cropX)/cropWidth,500*y/941];
-  return pipeMouths[index].map((xy,i)=>({start:project(xy),end:project(hits[i])}));
+function coolantEmitters(index,cropX,cropWidth,project){
+  // Each jet lands on the same projected torus that supplies the loop feet.
+  const angles=index===0
+    ? [-2.26,-.88,2.94,.20,2.26,.88]
+    : [-1.56,-2.26,-.88,2.94,.20,2.26,.88];
+  return pipeMouths[index].map(([x,y],i)=>{
+    const start=[500*(x-cropX)/cropWidth,500*y/941];
+    const angle=angles[i], end=project(angle,-10);
+    const travel=.25+Math.hypot(end[0]-start[0],end[1]-start[1])*.003;
+    return {start,end,angle,travel,delay:i*.028,width:y<300?5.8:4.8};
+  });
+}
+function updateCoolingTints(field,emitters,age,settled){
+  if(age<=0){
+    field.fill(0);
+    return;
+  }
+  const ice=smooth((age-2.7)/4.6+settled*.45);
+  for(let i=0;i<field.length;i++){
+    const angle=i*TAU/field.length;
+    let arrival=Infinity;
+    for(const jet of emitters){
+      const difference=Math.abs(angle-jet.angle)%TAU;
+      const arc=Math.min(difference,TAU-difference);
+      arrival=Math.min(arrival,jet.delay+jet.travel+arc*.88);
+    }
+    field[i]=smooth((age-arrival)/.52)*(1+ice);
+  }
 }
 function waterPoint(jet,u){
   const [x,y]=jet.start, dx=jet.end[0]-x, dy=jet.end[1]-y;
@@ -211,21 +272,19 @@ function steamSprite(seed,warm){
   c.putImageData(rgba,0,0);return tile;
 }
 const steamClouds=Array.from({length:6},(_,i)=>steamSprite(53+i%3*101,i<3));
-function drawSteam(g,t,emitters,hot,flow,age){
+function drawSteam(g,t,emitters,hot,flow,age,project){
   // Vapour also rises between impacts, with a low rolling bank and taller
   // individual plumes. Start each plume at zero opacity when the spray arrives.
-  const spread=Math.min(1,Math.max(0,(age-.28)/1.1));
+  const spread=smooth((age-.4)/.85);
   for(let i=0;i<72;i++){
     const a=TAU*i/72+.045*Math.sin(t*.63+i);
     const life=2.2+randomAt(i+92)*1.7;
     const u=frac(t/life+randomAt(i+75));
     const swirl=a+.16*u+.055*Math.sin(t*.9+i*.8+u*4);
-    const radiusFromCenter=.96+.055*Math.sin(i+u*4);
-    const x=250+150*radiusFromCenter*Math.cos(swirl);
-    const y=307+86*radiusFromCenter*Math.sin(swirl);
-    const rise=u*(32+36*flow+24*randomAt(i+4));
-    const radius=11+u*(16+18*flow);
-    const intensity=.06+.26*flow+.14*hot;
+    const [x,y]=project(swirl,-9+9*Math.sin(i+u*4));
+    const rise=u*(38+48*flow+26*randomAt(i+4));
+    const radius=11+u*(17+22*flow);
+    const intensity=.045+.31*flow+.10*hot;
     g.globalAlpha=spread*intensity*Math.sin(Math.PI*u);
     g.save();g.translate(x+Math.cos(a)*u*7,y-rise);
     g.rotate(.48*Math.sin(i*.51+t*.52+u*3));
@@ -233,16 +292,16 @@ function drawSteam(g,t,emitters,hot,flow,age){
     g.restore();
   }
   for(const [i,jet] of emitters.entries()){
-    const [x,y]=jet.end;
-    for(let j=0;j<16;j++){
-      const life=2.4+1.4*randomAt(i+j);
+    const [x,y]=jet.end, impactAge=age-jet.delay-jet.travel;
+    for(let j=0;j<20;j++){
+      const life=1.85+1.5*randomAt(i+j);
       const u=frac(t/life+j*.618+i*.181);
-      if(age<.4+u*life)continue;
+      if(impactAge<u*life)continue;
       const drift=(x-250)*.14*u+Math.sin(t*.8+u*5+j*.4+i)*u*13;
-      const rise=u*(55+34*flow+19*randomAt(j));
-      const radius=5+u*(24+flow*17);
-      const warm=u<hot*.62;
-      g.globalAlpha=(.055+.36*flow+.12*hot)*Math.sin(Math.PI*u)**.7;
+      const rise=u*(55+55*flow+25*randomAt(j));
+      const radius=6+u*(24+flow*22);
+      const warm=impactAge<.65 && u<hot*.38;
+      g.globalAlpha=(.045+.43*flow+.09*hot)*Math.sin(Math.PI*u)**.7;
       g.save();g.translate(x+drift,y-rise);
       g.rotate(.65*Math.sin(i+j+u*3));
       g.drawImage(steamClouds[(warm?0:3)+j%3],-radius,-radius,2*radius,1.8*radius);
@@ -256,39 +315,42 @@ function drawJet(g,jet,t,id,length,pressure){
   const span=Math.hypot(dx,dy),nx=-dy/span,ny=dx/span;
   function at(u,lane){
     const p=waterPoint(jet,u);
-    const wave=u*(Math.sin(u*17-t*9+id)*1.5+Math.sin(u*31-t*15)*.8);
-    const offset=wave+lane*(2.4+6*u+u*Math.sin(u*23-t*11+id))*(.4+.6*pressure);
+    const wave=u*(Math.sin(u*29-t*16+id)*2.25+Math.sin(u*53-t*21)*1.2);
+    const spread=jet.width*(.7+.3*pressure)+u*(6+pressure*6+2.6*Math.sin(u*53-t*21+lane*2+id));
+    const offset=wave+lane*spread;
     return [p[0]+nx*offset,p[1]+ny*offset];
   }
   // Translucent stream body with travelling ridges and an unstable outer edge.
   g.beginPath();
-  for(let k=0;k<=18;k++){const p=at(length*k/18,-1);if(!k)g.moveTo(...p);else g.lineTo(...p);}
-  for(let k=18;k>=0;k--)g.lineTo(...at(length*k/18,1));
+  for(let k=0;k<=26;k++){const p=at(length*k/26,-1);if(!k)g.moveTo(...p);else g.lineTo(...p);}
+  for(let k=26;k>=0;k--)g.lineTo(...at(length*k/26,1));
   const tip=at(length,0);
   const fade=g.createLinearGradient(...jet.start,...tip);
-  fade.addColorStop(0,'rgba(99,157,177,.78)');
-  fade.addColorStop(.49,'rgba(142,187,199,.68)');
-  fade.addColorStop(.76,'rgba(159,201,207,.34)');
+  fade.addColorStop(0,'rgba(175,219,225,.88)');
+  fade.addColorStop(.38,'rgba(140,194,210,.74)');
+  fade.addColorStop(.68,'rgba(193,225,231,.52)');
+  fade.addColorStop(.88,'rgba(168,212,227,.19)');
   fade.addColorStop(1,'rgba(192,219,220,0)');
   g.closePath();g.fillStyle=fade;g.fill();
   const opacity=g.globalAlpha;
-  for(let j=0;j<42;j++){
-    const phase=frac(t*(1.1+.47*randomAt(j))+j*.618+id*.37);
+  for(let j=0;j<68;j++){
+    const phase=frac(t*(1.85+.75*randomAt(j))+j*.618+id*.37);
     const u=.46*phase+.54*phase*phase;
     if(u>length)continue;
     const lane=randomAt(j+id*13)*2-1;
-    const a=at(Math.max(0,u-.055),lane),b=at(u,lane);
-    g.globalAlpha=opacity*Math.min(1,Math.max(0,(length-u)/(.24*length)));
-    stroke(g,[a,b],j%5?'rgba(190,229,238,.71)':'rgba(252,253,244,.94)',.6+u*1.25);
+    const ridge=.038+.075*randomAt(j+47);
+    const a=at(Math.max(0,u-ridge),lane),b=at(u,lane);
+    g.globalAlpha=opacity*clamp((length-u)/(.26*length))*(.48+.52*randomAt(j+31));
+    stroke(g,[a,b],j%4?'rgba(195,236,248,.82)':'rgba(250,254,255,.97)',.85+randomAt(j+8)*2.2);
   }
   // Let separate droplets continue beyond the last coherent part of the jet.
-  for(let j=0;j<36;j++){
-    const phase=frac(t*(1.6+.45*randomAt(j))+j*.618+id*.173);
-    const u=(.64+.43*phase)*length;
-    const lane=(randomAt(j+19*id)-.5)*(2+2.8*phase);
-    const a=at(u,lane),b=at(u+.008*length,lane);
-    g.globalAlpha=opacity*Math.sin(Math.PI*phase)*.68;
-    stroke(g,[a,b],'#e1f1f2',.5+randomAt(j+27)*1.15);
+  for(let j=0;j<50;j++){
+    const phase=frac(t*(2.1+.85*randomAt(j))+j*.618+id*.173);
+    const u=(.48+.58*phase)*length;
+    const lane=(randomAt(j+19*id)-.5)*(2+1.9*phase);
+    const a=at(u,lane),b=at(u+.012*length,lane);
+    g.globalAlpha=opacity*Math.sin(Math.PI*phase)*.88;
+    stroke(g,[a,b],'#e4f7ff',.6+randomAt(j+27)*1.45);
   }
   g.globalAlpha=opacity;
 }
@@ -318,32 +380,33 @@ function drawAura(g,t,power,cool,project){
   }
   g.globalAlpha=1;
 }
-function drawCoolant(g,t,emitters,progress,age){
-  const flow=1-progress;
+function drawCoolant(g,t,emitters,flow,age,coolingAt){
   for(const [i,jet] of emitters.entries()){
     const [ex,ey]=jet.end;
-    const reach=Math.min(1,Math.max(0,age*2.8-i*.09));
+    const reach=clamp((age-jet.delay)/jet.travel);
     if(flow>.015 && reach>0){
       g.save();g.globalAlpha=flow;drawJet(g,jet,t,i,reach,flow);g.restore();
     }
-    if(reach<1)continue;
-    for(let j=0;j<34 && flow>.01;j++){
-      const lane=randomAt(j+12*i)-.5;
-      const phase=frac(t*(.85+.55*randomAt(j+5))+j*.618+i*.22);
-      const u=.48*phase+.52*phase*phase;
-      const [x,y]=waterPoint(jet,u),[px,py]=waterPoint(jet,Math.max(0,u-.032));
-      const drift=lane*(4+15*u)+u*1.8*Math.sin(phase*8+i+j);
-      g.globalAlpha=flow*Math.sin(Math.PI*phase)*(.22+.38*u);
-      stroke(g,[[px+drift,py],[x+drift,y]],'#ebf3f6',.65+u);
-    }
+    if(reach<1 || flow<=.015)continue;
+    const impactAge=age-jet.delay-jet.travel;
+    const impact=smooth(impactAge*15)*flow;
+    const surge=.82+.18*Math.sin(t*18+i*2.7);
+    const flash=gasFor(coolingAt(jet.angle));
+    g.globalAlpha=impact*(.34+.4*Math.exp(-impactAge/1.7))*surge;
+    g.drawImage(flash,ex-39,ey-26,78,52);
+    g.drawImage(flash,ex-17,ey-15,34,30);
     // Ballistic spray fans out from the impact, then falls back into the ring.
-    for(let j=0;j<60 && flow>.01;j++){
-      const age=frac(t*(1.22+.55*randomAt(i+j))+j*.613);
-      const dx=(randomAt(31*i+j+7)-.5)*65;
-      const lift=16+randomAt(13*i+j+3)*32;
-      const x=ex+age*dx,y=ey-age*lift+age*age*(lift+5);
-      g.globalAlpha=flow*(1-age)*.78;
-      stroke(g,[[x-dx*.02,y+(lift-2*age*(lift+5))*.02],[x,y]],'#d3e9ea',.7+randomAt(j)*1.1);
+    for(let j=0;j<88;j++){
+      const speed=1.35+.9*randomAt(i+j);
+      const flight=frac(t*speed+j*.613);
+      if(flight/speed>impactAge)continue;
+      const dx=(randomAt(31*i+j+7)-.5)*(65+47*flow);
+      const lift=24+randomAt(13*i+j+3)*(30+38*flow);
+      const x=ex+flight*dx,y=ey-flight*lift+flight*flight*(lift+6);
+      const streak=.018+flow*.015;
+      g.globalAlpha=impact*surge*(1-flight)*(.45+.41*randomAt(j+19));
+      stroke(g,[[x-dx*streak,y+(lift-2*flight*(lift+6))*streak],[x,y]],
+        j%4?'#c3eafa':'#f2fcff',.62+randomAt(j)*1.65);
     }
   }
   g.globalAlpha=1;
@@ -359,7 +422,9 @@ function createCoronaRenderer(unit,image,index){
   const cropX=Math.min(1672-cropWidth,1672/2*(index+.5-(index?-.068:.055)-.445));
   const project=plasmaProjection(index,cropX,cropWidth);
   const drawSurface=makePlasmaSkin(project);
-  const emitters=coolantEmitters(index,cropX,cropWidth);
+  const emitters=coolantEmitters(index,cropX,cropWidth,project);
+  const coolingTints=new Float32Array(256);
+  const coolingAt=angle=>coolingTints[Math.round(angle*256/TAU)&255];
   // Matte in source-photo coordinates. The broad upper region admits loops
   // against the back wall; the lower curve follows the near lip exactly.
   const chamber=new Path2D();
@@ -428,10 +493,10 @@ function createCoronaRenderer(unit,image,index){
 
     if(unit.cool)quenchAge=still?3:quenchAge+dt;
     else if(cool<.001)quenchAge=0;
-    const stage=unit.progress || 0;
+    const stage=unit.cool?unit.progress || 0:0;
     // The initial spray knocks down the tall loops in seconds. Low residual
     // heat persists on the ring and fades with the actual reset countdown.
-    const residual=(.70*Math.exp(-quenchAge/4.6)+.30)*(1-stage)**1.35;
+    const residual=(.76*Math.exp(-Math.max(0,quenchAge-.4)/5.7)+.24)*(1-stage)**1.35;
     const reaction=power*(1-cool+cool*residual);
     if(!still)plasmaTime+=dt*3.47*reaction;
     const hotTime=seed+(still?3:plasmaTime);
@@ -439,8 +504,9 @@ function createCoronaRenderer(unit,image,index){
     // Sample one invariant photograph of the unlit chamber, at identical coordinates every frame.
     g.globalCompositeOperation='source-over';g.globalAlpha=1;
     g.drawImage(image,cropX*photoScale,0,cropWidth*photoScale,image.naturalHeight,0,0,width,height);
-    const mix=Math.max(0,Math.min(1,(stage-.18)/.63));
-    const settled=mix*mix*(3-2*mix);
+    const settled=smooth((stage-.18)/.63);
+    const coolantFlow=1-settled;
+    updateCoolingTints(coolingTints,emitters,quenchAge,settled);
     emit.setTransform(width/500,0,0,height/500,0,0);
     emit.clearRect(0,0,500,500);
     emit.globalCompositeOperation='lighter';emit.lineCap='round';
@@ -449,16 +515,16 @@ function createCoronaRenderer(unit,image,index){
       // emitting material itself is stencilled inside the chamber.
       g.save();
       g.scale(width/500,height/500);
-      spillLight(g,project,hotTime*.42,reaction);
+      spillLight(g,project,hotTime*.42,reaction,coolingAt);
       g.restore();
-      drawSurface(emit,hotTime,reaction);
+      drawSurface(emit,hotTime,reaction,coolingTints);
       if(!unit.cool)drawAura(emit,hotTime,power,cool,project);
       emit.globalCompositeOperation='destination-in';
       emit.drawImage(matte,0,0,500,500);
       emit.globalCompositeOperation='lighter';
       const loopCount=3+8*reaction;
       for(let i=0;i<loopCount;i++){
-        drawLoop(emit,i,hotTime,reaction,seed,Math.min(1,loopCount-i)*.93,project);
+        drawLoop(emit,i,hotTime,reaction,seed,Math.min(1,loopCount-i)*.93,project,coolingAt);
       }
       emit.globalCompositeOperation='destination-in';
       emit.fillStyle='rgba(0,0,0,'+reaction+')';
@@ -484,8 +550,8 @@ function createCoronaRenderer(unit,image,index){
       water.setTransform(width/500,0,0,height/500,0,0);
       water.globalCompositeOperation='source-over';
       water.clearRect(0,0,500,500);
-      drawCoolant(water,t,emitters,settled,quenchAge);
-      drawSteam(water,t,emitters,residual,1-settled,quenchAge);
+      drawCoolant(water,t,emitters,coolantFlow,quenchAge,coolingAt);
+      drawSteam(water,t,emitters,residual,coolantFlow,quenchAge,project);
       // Preserve foreground steel and the nozzle mouths over the spray.
       water.globalCompositeOperation='destination-in';
       water.drawImage(matte,0,0,500,500);

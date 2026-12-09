@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Токамак · Лимиты</title><link rel="stylesheet" href="/style.css">
+<header><b><i>◉</i> ТОКАМАК</b><button id="mode" aria-pressed="false">Проверить индикацию</button></header>
+<main><h1>Солнечная корона</h1><div id="rig"></div></main>
+<template id="unit"><article><button class="vessel" aria-expanded="false"><canvas aria-hidden="true"></canvas><span class="readout"><span class="name"></span><strong></strong><span class="phase"></span><small></small></span></button>
+<div class="meter"><i></i></div><div class="foot"><span class="stamp"></span><button class="detail">Лимиты ↗</button></div>
+<section hidden></section><label hidden>Демо · расход <input type="range" min="0" max="100"></label></article></template>
+<script src="/corona.js" defer></script><script src="/app.js" defer></script></html>

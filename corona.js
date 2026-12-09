@@ -150,7 +150,16 @@ function makeEmissionField(){
     const n=.65*noise(a,b,14)+.24*noise(a,b,31)+.11*noise(a,b,68);
     field[y*side+x]=255*(.69*Math.exp(-18*Math.abs(n-.51))+.31*n);
   }
-  return (x,y)=>field[(Math.floor(y)&255)*side+(Math.floor(x)&255)]/255;
+  const mask=side-1;
+  return (x,y)=>{
+    const ix=Math.floor(x),iy=Math.floor(y);
+    const u=x-ix,v=y-iy;
+    const col=ix&mask,nextCol=(ix+1)&mask;
+    const row=(iy&mask)*side,nextRow=((iy+1)&mask)*side;
+    const top=field[row+col]+(field[row+nextCol]-field[row+col])*u;
+    const bottom=field[nextRow+col]+(field[nextRow+nextCol]-field[nextRow+col])*u;
+    return (top+(bottom-top)*v)/255;
+  };
 }
 const readEmission=makeEmissionField();
 const plasmaPalette=Array.from({length:256},(_,i)=>{
@@ -186,10 +195,13 @@ function makePlasmaSkin(project){
     shade.push((1-cross*cross)**.52);
   }
   return (g,t,heat,tints)=>{
+    // Keep texture advection continuous without accumulating shear between
+    // adjacent rows. Unlimited shear turns the folds into subpixel stripes.
+    const shear=.59+.18*Math.sin(t*.09);
     for(let i=0;i<offsets.length;i++){
       const a=angles[i],v=latitudes[i],s=shade[i];
       const swirl=readEmission(2*a-t*8,v+t*4);
-      const fine=readEmission(3*a-t*(12-v*.045)+swirl*11,v*.93+t*3);
+      const fine=readEmission(3*a-t*12+v*shear+swirl*11,v*.93+t*3);
       const broad=readEmission(a-t*3,v*.52-t*2);
       const energy=Math.min(1,(.10+.92*fine+.23*broad)*(.42+.63*heat)*(.38+.73*s));
       const level=Math.round(energy*255),j=offsets[i];

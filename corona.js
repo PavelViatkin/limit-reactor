@@ -53,8 +53,13 @@ function stroke(g, points, color, width) {
 // shears and contracts while packets travel independently along the strands.
 function drawLoop(g, index, time, heat, seed, visibility, project, coolingAt) {
   const period=8+randomAt(index+seed)*10;
-  const age=time/period + randomAt(index+4);
-  const phase=frac(age), id=seed+index*43+Math.floor(age)*123;
+  const initialAge=seed/period+randomAt(index+4);
+  const age=initialAge+(time-seed)/period;
+  const phase=frac(age), wavePhase=TAU*phase;
+  // Transient loops fade out before changing their anchors. The main loop
+  // stays bright, so its anchors and particle seeds belong to the chamber.
+  const cycle=Math.floor(index===0?initialAge:age);
+  const id=seed+index*43+cycle*123;
   const envelope=Math.pow(Math.sin(Math.PI*phase),.8);
   const angle=index===0 ? -1.85 : index*2.39996+.55*(randomAt(id)-.5);
   const span=.19+randomAt(id+1)*.46;
@@ -83,11 +88,13 @@ function drawLoop(g, index, time, heat, seed, visibility, project, coolingAt) {
   function point(u, strand) {
     const arch=Math.sin(Math.PI*u);
     const twist=arch*(strand-5)*(2.25+1.15*Math.sin(time*.7+index));
-    return [left[0]+(right[0]-left[0])*u + arch*shear + twist*Math.sin(4*u+phase*5),
+    return [left[0]+(right[0]-left[0])*u + arch*shear + twist*Math.sin(4*u+wavePhase),
       left[1]+(right[1]-left[1])*u - lift*arch*(1-.93*Math.max(0,Math.sin(angle)))
-      + twist*Math.cos(5*u-phase*4) + arch*2.8*Math.sin(u*8-time*1.2+index)];
+      + twist*Math.cos(5*u-wavePhase) + arch*2.8*Math.sin(u*8-time*1.2+index)];
   }
-  g.globalAlpha=(index===0?.75+.25*envelope:envelope)*visibility;
+  const loopOpacity=(index===0?.75+.25*envelope:envelope)*visibility;
+  const particleOpacity=loopOpacity*smooth(Math.abs(phase-.62)/.045);
+  g.globalAlpha=loopOpacity;
   for(const [[x,y],tint] of [[left,leftTint],[right,rightTint]]){
     const gas=gasFor(tint);
     g.drawImage(gas,x-23,y-17,46,34);
@@ -111,10 +118,12 @@ function drawLoop(g, index, time, heat, seed, visibility, project, coolingAt) {
       const pos=phase<.62 ? progress : .5+(strand%2?.49:-.49)*progress*progress;
       const [x,y]=point(pos,strand);
       const tint=coolingAt(angle+span*(pos*2-1));
+      g.globalAlpha=particleOpacity*Math.sin(Math.PI*progress)**.35;
       g.drawImage(gasFor(tint),x-5,y-5,10,10);
       stroke(g,[point(Math.max(0,pos-.024),strand),point(pos,strand)],
         tintColor(phase<.62?[255,218,125]:[255,119,61],[125,255,230],[136,212,255],tint,1),1.55);
     }
+    g.globalAlpha=loopOpacity;
   }
   g.globalAlpha=1;
 }
@@ -320,19 +329,40 @@ function drawJet(g,jet,t,id,length,pressure){
     const offset=wave+lane*spread;
     return [p[0]+nx*offset,p[1]+ny*offset];
   }
-  // Translucent stream body with travelling ridges and an unstable outer edge.
-  g.beginPath();
-  for(let k=0;k<=26;k++){const p=at(length*k/26,-1);if(!k)g.moveTo(...p);else g.lineTo(...p);}
-  for(let k=26;k>=0;k--)g.lineTo(...at(length*k/26,1));
-  const tip=at(length,0);
-  const fade=g.createLinearGradient(...jet.start,...tip);
+
+  const opacity=g.globalAlpha;
+  const fade=g.createLinearGradient(...jet.start,...at(length,0));
   fade.addColorStop(0,'rgba(175,219,225,.88)');
   fade.addColorStop(.38,'rgba(140,194,210,.74)');
   fade.addColorStop(.68,'rgba(193,225,231,.52)');
   fade.addColorStop(.88,'rgba(168,212,227,.19)');
   fade.addColorStop(1,'rgba(192,219,220,0)');
-  g.closePath();g.fillStyle=fade;g.fill();
-  const opacity=g.globalAlpha;
+  g.fillStyle=fade;
+
+  // Low-opacity contours build up toward the core. At the nozzle the outer
+  // contours fit inside the aperture and spread into translucent spray below.
+  const bands=[
+    [1.26,.035],[1.17,.055],[1.09,.085],[1.01,.11],[.93,.15],
+    [.84,.18],[.75,.21],[.65,.24],[.53,.25],[.39,.23]
+  ];
+  for(const [radius,density] of bands){
+    g.globalAlpha=opacity*density;
+    g.beginPath();
+    for(let k=0;k<=26;k++){
+      const u=length*k/26;
+      const edge=radius*(.76+.24*smooth(u/.24));
+      const [x,y]=at(u,-edge);
+      if(k===0)g.moveTo(x,y);else g.lineTo(x,y);
+    }
+    for(let k=26;k>=0;k--){
+      const u=length*k/26;
+      const edge=radius*(.76+.24*smooth(u/.24));
+      g.lineTo(...at(u,edge));
+    }
+    g.closePath();
+    g.fill();
+  }
+
   for(let j=0;j<68;j++){
     const phase=frac(t*(1.85+.75*randomAt(j))+j*.618+id*.37);
     const u=.46*phase+.54*phase*phase;
@@ -340,17 +370,19 @@ function drawJet(g,jet,t,id,length,pressure){
     const lane=randomAt(j+id*13)*2-1;
     const ridge=.038+.075*randomAt(j+47);
     const a=at(Math.max(0,u-ridge),lane),b=at(u,lane);
-    g.globalAlpha=opacity*clamp((length-u)/(.26*length))*(.48+.52*randomAt(j+31));
+    const edgeFade=1-.66*smooth((Math.abs(lane)-.47)/.53);
+    g.globalAlpha=opacity*edgeFade*clamp((length-u)/(.26*length))*(.48+.52*randomAt(j+31));
     stroke(g,[a,b],j%4?'rgba(195,236,248,.82)':'rgba(250,254,255,.97)',.85+randomAt(j+8)*2.2);
   }
-  // Let separate droplets continue beyond the last coherent part of the jet.
-  for(let j=0;j<50;j++){
+  for(let j=0;j<64;j++){
     const phase=frac(t*(2.1+.85*randomAt(j))+j*.618+id*.173);
-    const u=(.48+.58*phase)*length;
-    const lane=(randomAt(j+19*id)-.5)*(2+1.9*phase);
+    const u=(.24+.82*phase)*length;
+    const side=j%2?1:-1;
+    const outward=randomAt(j+19*id);
+    const lane=side*(.65+outward*(.5+1.02*phase));
     const a=at(u,lane),b=at(u+.012*length,lane);
-    g.globalAlpha=opacity*Math.sin(Math.PI*phase)*.88;
-    stroke(g,[a,b],'#e4f7ff',.6+randomAt(j+27)*1.45);
+    g.globalAlpha=opacity*Math.sin(Math.PI*phase)*(.58-.36*outward);
+    stroke(g,[a,b],'#e4f7ff',.45+randomAt(j+27)*1.15);
   }
   g.globalAlpha=opacity;
 }

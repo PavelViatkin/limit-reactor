@@ -93,7 +93,7 @@ http.createServer((req,res)=>{
   res.setHeader('Cache-Control','no-store');
   if (req.url === '/status') {
     let claude = {windows:[]};
-    try {claude = JSON.parse(fs.readFileSync(path.join(__dirname,'claude-reading.json'),'utf8'));} catch {}
+    try {claude = JSON.parse(fs.readFileSync(path.join(__dirname,'..','claude-reading.json'),'utf8'));} catch {}
     if (desktopClaude && desktopClaude.time >= (claude.time || 0)) claude = desktopClaude;
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({claude,codex}));
   } else if (Object.hasOwn(media,req.url)) {
